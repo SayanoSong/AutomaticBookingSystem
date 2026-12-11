@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+
+# Node
+node_modules/
+dist/
+.vite/
+.next/
+*.tsbuildinfo
+
+# Secrets / local env
+.env
+*.local
+
+# Databases (session store)
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Packet captures & credentials -- never commit
+*_Full.txt
+*_full.txt
+*.har
+*.log
+# Local tests and fixtures
+backend/tests/

@@ -1,0 +1,9 @@
+status:
+  unavailable: 暂不可预约
+  ended: 已结束
+  cancelled: 已取消
+  full: 已约满
+  available: 可预约
+  queued: 排队中
+  booked: 已预约
+  unknown: 未知状态
