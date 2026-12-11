@@ -1,0 +1,1 @@
+"""Backend localization resources."""

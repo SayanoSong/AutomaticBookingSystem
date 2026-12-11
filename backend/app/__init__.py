@@ -1,0 +1,2 @@
+"""AutomaticBookingSystem FastAPI backend package."""
+
