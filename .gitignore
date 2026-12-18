@@ -30,3 +30,4 @@ dist/
 *.log
 # Local tests and fixtures
 backend/tests/
+backend/cache/

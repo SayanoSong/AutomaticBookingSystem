@@ -21,6 +21,8 @@ import {
   Tag,
 } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
+import AIChat from "@/components/AIChat";
+import { t } from "@/locales/zh-CN";
 import {
   api,
   getToken,
@@ -40,24 +42,17 @@ import {
 const USER_KEY = "abs_user";
 
 const TASK_STATUS: Record<string, { label: string; color: string }> = {
-  pending: { label: "待执行", color: "blue" },
-  running: { label: "执行中", color: "processing" },
-  success: { label: "已成功", color: "green" },
-  failed: { label: "已失败", color: "red" },
-  cancelled: { label: "已取消", color: "default" },
+  pending: { label: t("page.taskStatus.pending"), color: "blue" },
+  running: { label: t("page.taskStatus.running"), color: "processing" },
+  success: { label: t("page.taskStatus.success"), color: "green" },
+  failed: { label: t("page.taskStatus.failed"), color: "red" },
+  cancelled: { label: t("page.taskStatus.cancelled"), color: "default" },
 };
 
 function weekLabel(w: string | number): string {
-  const map: Record<string, string> = {
-    "1": "一",
-    "2": "二",
-    "3": "三",
-    "4": "四",
-    "5": "五",
-    "6": "六",
-    "7": "日",
-  };
-  return "周" + (map[String(w)] || String(w));
+  const day = String(w);
+  return t(["1", "2", "3", "4", "5", "6", "7"].includes(day)
+    ? `page.week.${day}` : "page.week.unknown", { day });
 }
 
 function tagColor(tone: string): string {
@@ -159,7 +154,7 @@ export default function Page() {
           (data.info || []).filter((x) => Number(x.is_has_schedule) === 1),
         );
       } catch (e) {
-        message.error("加载排课日期失败: " + (e as Error).message);
+        message.error(t("page.loadMonthFailed", { error: (e as Error).message }));
       }
     },
     [message],
@@ -175,7 +170,7 @@ export default function Page() {
         setCourses(data.info || []);
       } catch (e) {
         setCourses([]);
-        setError("加载当日课程失败: " + (e as Error).message);
+        setError(t("page.loadDayFailed", { error: (e as Error).message }));
       } finally {
         setCoursesLoading(false);
       }
@@ -197,7 +192,7 @@ export default function Page() {
           (prev) => prev || user.branchid || (list[0]?.branchid ?? ""),
         );
       } catch (e) {
-        if (alive) message.error("加载分店失败: " + (e as Error).message);
+        if (alive) message.error(t("page.loadBranchesFailed", { error: (e as Error).message }));
       }
     })();
     return () => {
@@ -261,9 +256,9 @@ export default function Page() {
       setUser(res);
       setSelectedBranch(res.branchid || "");
       form.resetFields();
-      message.success("已登录：" + (res.username || values.mobile));
+      message.success(t("page.loggedIn", { user: res.username || values.mobile }));
     } catch (err) {
-      setError("登录失败: " + (err as Error).message);
+      setError(t("page.loginFailed", { error: (err as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -284,7 +279,7 @@ export default function Page() {
     setSelectedBranch("");
     resetCourseView();
     setBookResult("");
-    message.info("已退出");
+    message.info(t("page.loggedOut"));
   }
 
   async function onSelectCourse(scheduleid: number) {
@@ -302,7 +297,7 @@ export default function Page() {
       const list = data.info?.user_cards || [];
       if (list.length === 1) setSelectedCard(String(list[0].cardid));
     } catch (e) {
-      setError("加载课程详情失败: " + (e as Error).message);
+      setError(t("page.loadDetailFailed", { error: (e as Error).message }));
       resetCourseView();
     } finally {
       setDetailLoading(false);
@@ -332,23 +327,21 @@ export default function Page() {
       const d = res.info;
       const bits = [
         d?.date_str,
-        d?.consume_num ? "扣 " + d.consume_num : "",
-        d?.cardleft ? "剩 " + d.cardleft : "",
+        d?.consume_num ? t("page.deduction", { amount: d.consume_num }) : "",
+        d?.cardleft ? t("page.balance", { amount: d.cardleft }) : "",
       ].filter(Boolean);
-      setBookResult(
-        "预约成功！预约号 " +
-          (d?.appointid ?? "-") +
-          (bits.length
-            ? "（" + bits.join(" · ") + "）"
-            : d?.info && d.info !== "预约成功"
-              ? "（" + d.info + "）"
-              : ""),
-      );
-      message.success("预约成功");
+      const extra = bits.length
+        ? bits.join(t("page.separator"))
+        : d?.info && d.info !== t("page.bookingSuccess") ? d.info : "";
+      setBookResult(t("page.bookingResult", {
+        id: d?.appointid ?? "-",
+        extra: extra ? t("page.parenthesized", { text: extra }) : "",
+      }));
+      message.success(t("page.bookingSuccess"));
       resetCourseView();
       loadDay(selectedDate, branchId);
     } catch (e) {
-      setError("预约失败: " + (e as Error).message);
+      setError(t("page.bookingFailed", { error: (e as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -361,7 +354,7 @@ export default function Page() {
       const data = await api.tasks();
       setTasks(data.info || []);
     } catch {
-      /* 任务列表是附属信息,失败不阻断主流程 */
+      /* Task list failures do not interrupt the main flow. */
     } finally {
       setTasksLoading(false);
     }
@@ -407,12 +400,12 @@ export default function Page() {
         remarks,
       });
       message.success(
-        "已加入抢约计划:" + scheduleTime.format("MM-DD HH:mm:ss"),
+        t("page.scheduled", { time: scheduleTime.format("MM-DD HH:mm:ss") }),
       );
       setScheduleTime(null);
       loadTasks();
     } catch (e) {
-      setError("创建定时抢约失败: " + (e as Error).message);
+      setError(t("page.scheduleFailed", { error: (e as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -421,10 +414,10 @@ export default function Page() {
   async function onCancelTask(id: number) {
     try {
       await api.cancelTask(id);
-      message.success("已取消任务 #" + id);
+      message.success(t("page.taskCancelled", { id }));
       loadTasks();
     } catch (e) {
-      setError("取消任务失败: " + (e as Error).message);
+      setError(t("page.cancelTaskFailed", { error: (e as Error).message }));
     }
   }
   if (!ready) {
@@ -441,9 +434,9 @@ export default function Page() {
     return (
       <div className="wrap">
         <div className="app-header">
-          <div className="app-title">自动约课系统</div>
+          <div className="app-title">{t("page.appTitle")}</div>
         </div>
-        <Card className="login-card" title="登录">
+        <Card className="login-card" title={t("page.login")}>
           {error && (
             <Alert
               type="error"
@@ -453,9 +446,9 @@ export default function Page() {
             />
           )}
           <Form form={form} layout="vertical" onFinish={onLogin}>
-            <Form.Item label="机构">
+            <Form.Item label={t("page.organization")}>
               <Select
-                placeholder="选择机构"
+                placeholder={t("page.selectOrganization")}
                 value={selectedOrg || undefined}
                 onChange={(v) => setSelectedOrg(String(v))}
                 options={orgs.map((o) => ({ value: o.orgid, label: o.name }))}
@@ -463,22 +456,22 @@ export default function Page() {
             </Form.Item>
             <Form.Item
               name="mobile"
-              label="账号 / 手机号"
-              rules={[{ required: true, message: "请输入手机号" }]}
+              label={t("page.account")}
+              rules={[{ required: true, message: t("page.enterMobile") }]}
             >
               <Input
-                placeholder="请输入手机号"
+                placeholder={t("page.enterMobile")}
                 autoComplete="username"
                 size="large"
               />
             </Form.Item>
             <Form.Item
               name="pwd"
-              label="密码"
-              rules={[{ required: true, message: "请输入密码" }]}
+              label={t("page.password")}
+              rules={[{ required: true, message: t("page.enterPassword") }]}
             >
               <Input.Password
-                placeholder="请输入密码"
+                placeholder={t("page.enterPassword")}
                 autoComplete="current-password"
                 size="large"
               />
@@ -489,13 +482,9 @@ export default function Page() {
               loading={busy}
               block
               size="large"
-            >
-              登录
-            </Button>
+            >{t("page.login")}</Button>
           </Form>
-          <div className="muted" style={{ marginTop: 12 }}>
-            账号密码仅用于向后端换会话令牌，不会明文持久化在浏览器。
-          </div>
+          <div className="muted" style={{ marginTop: 12 }}>{t("page.loginPrivacy")}</div>
         </Card>
       </div>
     );
@@ -512,15 +501,13 @@ export default function Page() {
   return (
     <div className="wrap">
       <Flex className="app-header" justify="space-between" align="center">
-        <div className="app-title">自动约课系统</div>
+        <div className="app-title">{t("page.appTitle")}</div>
         <Space>
           <span className="muted">
-            {user.branchname ? user.branchname + " · " : ""}
+            {user.branchname ? user.branchname + t("page.separator") : ""}
             {user.username}
           </span>
-          <Button size="small" onClick={onLogout}>
-            退出
-          </Button>
+          <Button size="small" onClick={onLogout}>{t("page.logout")}</Button>
         </Space>
       </Flex>
 
@@ -549,30 +536,30 @@ export default function Page() {
         <Card
           className="section"
           size="small"
-          title="1. 选择分店"
+          title={t("page.branchStep")}
           extra={orgName ? <span className="muted">{orgName}</span> : null}
         >
           <Select
             style={{ width: "100%" }}
-            placeholder="选择分店"
+            placeholder={t("page.selectBranch")}
             value={selectedBranch || undefined}
             onChange={(v) => setSelectedBranch(String(v))}
             options={branches.map((b) => ({
               value: b.branchid,
               label:
-                b.name + (b.branchid === user.branchid ? "（默认店）" : ""),
+                b.branchid === user.branchid ? t("page.defaultBranch", { name: b.name }) : b.name,
             }))}
           />
           {currentBranch && (
             <div className="muted" style={{ marginTop: 8 }}>
               {currentBranch.address}
-              {currentBranch.telphone ? " · " + currentBranch.telphone : ""}
+              {currentBranch.telphone ? t("page.separator") + currentBranch.telphone : ""}
             </div>
           )}
         </Card>
       )}
 
-      <Card className="section" size="small" title="2. 选择日期">
+      <Card className="section" size="small" title={t("page.dateStep")}>
         <Space wrap>
           <DatePicker
             allowClear={false}
@@ -587,14 +574,10 @@ export default function Page() {
               loadMonth(selectedDate, branchId);
               loadDay(selectedDate, branchId);
             }}
-          >
-            刷新
-          </Button>
+          >{t("page.refresh")}</Button>
         </Space>
         <div style={{ marginTop: 12 }}>
-          <div className="muted" style={{ marginBottom: 8 }}>
-            近期有排课的日期（点击快速选择）
-          </div>
+          <div className="muted" style={{ marginBottom: 8 }}>{t("page.recentDates")}</div>
           <Space wrap size={[6, 6]}>
             {monthDays.slice(0, 42).map((d) => (
               <Tag.CheckableTag
@@ -605,7 +588,7 @@ export default function Page() {
                 {d.date.slice(5)} {weekLabel(d.week)}
               </Tag.CheckableTag>
             ))}
-            {!monthDays.length && <span className="muted">暂无数据</span>}
+            {!monthDays.length && <span className="muted">{t("page.noData")}</span>}
           </Space>
         </div>
       </Card>
@@ -613,7 +596,7 @@ export default function Page() {
       <Card
         className="section"
         size="small"
-        title={`3. 选择课程（${selectedDate}）`}
+        title={t("page.courseStep", { date: selectedDate })}
       >
         <div className="filters">
           <Space wrap size={[12, 8]}>
@@ -623,11 +606,11 @@ export default function Page() {
                 checked={onlyBookable}
                 onChange={setOnlyBookable}
               />
-              <span>仅看可约</span>
+              <span>{t("page.onlyBookable")}</span>
             </Space>
             <Select
               allowClear
-              placeholder="标签"
+              placeholder={t("page.tag")}
               style={{ width: 140 }}
               value={tagFilter}
               options={tagOptions}
@@ -635,7 +618,7 @@ export default function Page() {
             />
             <Select
               allowClear
-              placeholder="老师"
+              placeholder={t("page.teacher")}
               style={{ width: 140 }}
               value={teacherFilter}
               options={teacherOptions}
@@ -643,7 +626,7 @@ export default function Page() {
             />
             <Select
               allowClear
-              placeholder="教室"
+              placeholder={t("page.room")}
               style={{ width: 140 }}
               value={roomFilter}
               options={roomOptions}
@@ -657,9 +640,7 @@ export default function Page() {
                 setTeacherFilter(undefined);
                 setRoomFilter(undefined);
               }}
-            >
-              重置
-            </Button>
+            >{t("page.reset")}</Button>
           </Space>
         </div>
         <List
@@ -669,25 +650,28 @@ export default function Page() {
             emptyText: (
               <Empty
                 description={
-                  courses.length ? "没有符合条件的课程" : "当日没有可选课程"
+                  courses.length ? t("page.noMatchingCourses") : t("page.noCourses")
                 }
               />
             ),
           }}
           renderItem={(c) => {
             const meta = statusMeta(c.schedule_status);
+            const tags = (c.tags || []).map((tag) => tag.trim()).filter(Boolean);
+            const subtitle = c.subtitle?.trim();
+            const categoryLabels = tags.length ? tags : subtitle ? [subtitle] : [];
             const bookable = isBookable(c);
             const selected = selectedSchedule === c.scheduleid;
             const isPre = c.schedule_status === -3;
             const isBooked = c.schedule_status === 4;
             const actionLabel = selected
-              ? "已选"
+              ? t("page.selected")
               : isPre
                 ? c.tips || meta.label
                 : isBooked
-                  ? "已预约"
+                  ? t("page.booked")
                   : bookable
-                    ? "选择"
+                    ? t("page.select")
                     : meta.label;
             const parsed = isPre ? parseDateTimeLimit(c.date_time_limit) : null;
             const openTime =
@@ -742,24 +726,24 @@ export default function Page() {
                         {c.roomname}
                       </div>
                       <div className="course-tags">
-                        <Tag color={tagColor(meta.tone)}>{meta.label}</Tag>
+                        <Tag className="course-tag-status" color={tagColor(meta.tone)}>{meta.label}</Tag>
                         {c.schedule_status !== -2 && (
-                          <Tag color={Number(c.left) <= 0 ? "red" : "green"}>
-                            余 {c.left}/{c.maxstudent}
+                          <Tag className="course-tag-capacity" color={Number(c.left) <= 0 ? "red" : "green"}>
+                            {t("page.capacity", { left: c.left, total: c.maxstudent })}
                           </Tag>
                         )}
-                        {(c.tags || []).map((t) => (
-                          <Tag key={t}>{t}</Tag>
+                        {categoryLabels.map((label) => (
+                          <Tag className="course-tag-category" key={label}>{label}</Tag>
                         ))}
                         {Number(c.is_payfor) === 1 && (
-                          <Tag color="gold">需付费 {c.price}</Tag>
+                          <Tag className="course-tag-price" color="gold">{t("page.paid", { price: c.price })}</Tag>
                         )}
                         {String(c.has_video) === "1" && (
-                          <Tag color="blue">有预告</Tag>
+                          <Tag className="course-tag-preview" color="blue">{t("page.preview")}</Tag>
                         )}
                         {openTime && (
-                          <Tag color="geekblue">
-                            开放 {openTime.format("MM-DD HH:mm")}
+                          <Tag className="course-tag-opening-time" color="geekblue">
+                            {t("page.openTime", { time: openTime.format("MM-DD HH:mm") })}
                           </Tag>
                         )}
                       </div>
@@ -773,7 +757,7 @@ export default function Page() {
       </Card>
 
       {selectedSchedule !== null && (
-        <Card className="section" size="small" title="4. 选择消费卡并预约">
+        <Card className="section" size="small" title={t("page.cardStep")}>
           {detailLoading ? (
             <Flex justify="center" style={{ padding: 24 }}>
               <Spin />
@@ -803,19 +787,15 @@ export default function Page() {
                           href={courseInfo.video_url}
                           target="_blank"
                           rel="noreferrer"
-                        >
-                          查看课程预告
-                        </a>
+                        >{t("page.viewPreview")}</a>
                       )}
                   </div>
                 </div>
               )}
 
-              <div className="muted" style={{ margin: "8px 0" }}>
-                可选的卡
-              </div>
+              <div className="muted" style={{ margin: "8px 0" }}>{t("page.availableCards")}</div>
               {cards.length === 0 ? (
-                <Alert type="error" showIcon message="该课程没有可用的卡" />
+                <Alert type="error" showIcon message={t("page.noCards")} />
               ) : (
                 <Radio.Group
                   value={selectedCard}
@@ -827,8 +807,7 @@ export default function Page() {
                       <Radio key={cd.cardid} value={String(cd.cardid)}>
                         {cd.cardname}
                         <span className="muted" style={{ marginLeft: 8 }}>
-                          每次扣 {cd.price}
-                          {cd.unit} · 最多约 {cd.max_appoint_num} 节
+                          {t("page.cardUsage", { price: cd.price, unit: cd.unit, max: cd.max_appoint_num })}
                         </span>
                       </Radio>
                     ))}
@@ -839,7 +818,7 @@ export default function Page() {
               <Input
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
-                placeholder="备注（可选）"
+                placeholder={t("page.remarks")}
                 style={{ marginTop: 12 }}
               />
               <Button
@@ -849,9 +828,9 @@ export default function Page() {
                 disabled={!selectedCard}
                 onClick={onBook}
               >
-                确认预约
+                {t("page.confirmBooking")}
                 {selectedCardObj
-                  ? `（扣 ${selectedCardObj.price}${selectedCardObj.unit}）`
+                  ? t("page.cardDeduction", { price: selectedCardObj.price, unit: selectedCardObj.unit })
                   : ""}
               </Button>
               <div
@@ -868,7 +847,7 @@ export default function Page() {
                   format="YYYY-MM-DD HH:mm:ss"
                   value={scheduleTime}
                   onChange={(v) => setScheduleTime(v)}
-                  placeholder="自选抢约时间"
+                  placeholder={t("page.schedulePlaceholder")}
                   style={{ width: 250 }}
                   disabledDate={(d) =>
                     !!d && d.isBefore(dayjs().subtract(1, "day"), "day")
@@ -878,13 +857,10 @@ export default function Page() {
                   loading={busy}
                   disabled={!selectedCard || !scheduleTime}
                   onClick={onSchedule}
-                >
-                  定时抢约
-                </Button>
+                >{t("page.schedule")}</Button>
               </div>
               <div className="muted" style={{ marginTop: 6 }}>
-                到点由后端自动提交；被拒时按 1 秒间隔重试，最多 8
-                次。时间以浏览器时区换算为 UTC 发送。
+                {t("page.scheduleHint")}
               </div>
             </>
           )}
@@ -893,16 +869,14 @@ export default function Page() {
       <Card
         className="section"
         size="small"
-        title="5. 定时抢约任务"
+        title={t("page.tasksStep")}
         extra={
-          <Button size="small" onClick={loadTasks} loading={tasksLoading}>
-            刷新
-          </Button>
+          <Button size="small" onClick={loadTasks} loading={tasksLoading}>{t("page.refresh")}</Button>
         }
       >
         {tasks.length === 0 ? (
           <Empty
-            description="暂无任务：选好课程与卡后，在上方指定抢约时间"
+            description={t("page.noTasks")}
             image={Empty.PRESENTED_IMAGE_SIMPLE}
           />
         ) : (
@@ -916,14 +890,14 @@ export default function Page() {
               };
               const live = x.status === "pending" || x.status === "running";
               const detail = [
-                x.cardname || "卡 " + x.cardid,
-                "扣 " + x.ammount,
-                "已试 " + x.attempts + "/" + x.max_attempts,
-                x.appointid ? "预约号 " + x.appointid : "",
+                x.cardname || t("page.cardFallback", { id: x.cardid }),
+                t("page.deduction", { amount: x.ammount }),
+                t("page.attempts", { count: x.attempts, max: x.max_attempts }),
+                x.appointid ? t("page.appointmentId", { id: x.appointid }) : "",
                 x.last_error,
               ]
                 .filter(Boolean)
-                .join(" · ");
+                .join(t("page.separator"));
               return (
                 <List.Item
                   actions={[
@@ -936,17 +910,15 @@ export default function Page() {
                         size="small"
                         danger
                         onClick={() => onCancelTask(x.id)}
-                      >
-                        取消
-                      </Button>
+                      >{t("page.cancel")}</Button>
                     ) : null,
                   ].filter(Boolean)}
                 >
                   <List.Item.Meta
                     title={
                       dayjs(x.run_at).format("MM-DD HH:mm:ss") +
-                      " · " +
-                      (x.projectname || "课程 " + x.scheduleid)
+                      t("page.separator") +
+                      (x.projectname || t("page.courseFallback", { id: x.scheduleid }))
                     }
                     description={<div className="muted">{detail}</div>}
                   />
@@ -956,6 +928,7 @@ export default function Page() {
           />
         )}
       </Card>
+      <AIChat />
     </div>
   );
 }

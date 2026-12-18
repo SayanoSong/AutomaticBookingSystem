@@ -8,10 +8,10 @@ import logging
 import os
 from typing import List, Optional
 
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORK_SPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 logger = logging.getLogger(__name__)
 
 _DEFAULT_UA = (
@@ -73,21 +73,59 @@ class OrgOption(BaseModel):
 
 
 class Settings(BaseSettings):
+    redis_url: SecretStr = Field(..., min_length=1, validation_alias="REDIS_URL")
+
+    @model_validator(mode="after")
+    def validate_redis(self):
+        from urllib.parse import urlsplit
+
+        url = urlsplit(self.redis_url.get_secret_value())
+        if url.scheme not in ("redis", "rediss") or not url.hostname:
+            raise ValueError("REDIS_URL must be a redis:// or rediss:// connection URL")
+        return self
+
+    openai_api_key: SecretStr = SecretStr("")
+    openai_model: str = ""
+    ai_model_call_limit: int = Field(8, ge=1, le=50)
+    ai_tool_call_limit: int = Field(16, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def validate_openai(self):
+        if bool(self.openai_api_key.get_secret_value().strip()) != bool(
+            self.openai_model.strip()
+        ):
+            raise ValueError(
+                "OPENAI_API_KEY and OPENAI_MODEL must be configured together"
+            )
+        return self
+
     model_config = SettingsConfigDict(
-        env_file=os.path.join(HERE, ".env"),
+        env_file=os.path.join(WORK_SPACE, ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
     )
 
     # Upstream mini-program API (fallback for organizations without an explicit base).
-    fityun_base: str = Field(..., validation_alias=AliasChoices("FITYUN_BASE", "fityun_base"))
+    fityun_base: str = Field(
+        ..., validation_alias=AliasChoices("FITYUN_BASE", "fityun_base")
+    )
     appid: str = Field(..., validation_alias=AliasChoices("FITYUN_APPID", "appid"))
-    mp_version: str = Field(..., validation_alias=AliasChoices("FITYUN_MP_VERSION", "mp_version"))
-    default_orgid: str = Field(..., validation_alias=AliasChoices("DEFAULT_ORG_ID", "default_orgid"))
-    default_branchid: str = Field(..., validation_alias=AliasChoices("DEFAULT_BRANCH_ID", "default_branchid"))
-    request_timeout: float = Field(..., gt=0, validation_alias=AliasChoices("REQUEST_TIMEOUT", "request_timeout"))
-    user_agent: str = Field(..., validation_alias=AliasChoices("FITYUN_USER_AGENT", "user_agent"))
+    mp_version: str = Field(
+        ..., validation_alias=AliasChoices("FITYUN_MP_VERSION", "mp_version")
+    )
+    default_orgid: str = Field(
+        ..., validation_alias=AliasChoices("DEFAULT_ORG_ID", "default_orgid")
+    )
+    default_branchid: str = Field(
+        ..., validation_alias=AliasChoices("DEFAULT_BRANCH_ID", "default_branchid")
+    )
+    request_timeout: float = Field(
+        ..., gt=0, validation_alias=AliasChoices("REQUEST_TIMEOUT", "request_timeout")
+    )
+    user_agent: str = Field(
+        ..., validation_alias=AliasChoices("FITYUN_USER_AGENT", "user_agent")
+    )
 
     # Selectable organizations shown on the login page.
     # Override via env ORG_OPTIONS='[{"orgid":"...","name":"...","base":"...","profile":"v3"}]' (JSON).

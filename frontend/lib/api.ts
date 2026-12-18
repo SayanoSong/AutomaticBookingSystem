@@ -1,5 +1,19 @@
 ﻿const TOKEN_KEY = "abs_session_token";
 
+import { t } from '@/locales/zh-CN';
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatResource {
+  type: "video";
+  scheduleid: string;
+  branchid: string;
+  url: string;
+}
+
 export function getToken(): string {
   if (typeof window === "undefined") return "";
   return localStorage.getItem(TOKEN_KEY) || "";
@@ -32,7 +46,7 @@ export interface MonthDay {
   is_has_schedule: number;
 }
 
-export type ScheduleStatus = -3 | -2 | -1 | 0 | 1 | 4;
+export type ScheduleStatus = -3 | -2 | -1 | 0 | 1 | 3 | 4 | 6;
 
 export interface Course {
   scheduleid: number;
@@ -46,6 +60,7 @@ export interface Course {
   maxstudent: number;
   minstudent: number;
   tags: string[];
+  subtitle?: string;
   is_payfor: number;
   price: string;
   schedule_status: number;
@@ -134,17 +149,18 @@ export interface StatusMeta {
 
 // schedule_status semantics (observed/inferred from captures):
 const STATUS_MAP: Record<number, StatusMeta> = {
-  [-3]: { label: "暂不可预约", tone: "muted", bookable: false },
-  [-2]: { label: "已结束", tone: "muted", bookable: false },
-  [-1]: { label: "已取消", tone: "warn", bookable: false },
-  [0]: { label: "已约满", tone: "bad", bookable: false },
-  [1]: { label: "可预约", tone: "ok", bookable: true },
-  [3]: { label: "排队中", tone: "warn", bookable: false },
-  [4]: { label: "已预约", tone: "ok", bookable: false },
+  [-3]: { label: t('status.unavailable'), tone: "muted", bookable: false },
+  [-2]: { label: t('status.ended'), tone: "muted", bookable: false },
+  [-1]: { label: t('status.cancelled'), tone: "warn", bookable: false },
+  [0]: { label: t('status.full'), tone: "bad", bookable: false },
+  [1]: { label: t('status.available'), tone: "ok", bookable: true },
+  [3]: { label: t('status.queued'), tone: "warn", bookable: false },
+  [4]: { label: t('status.booked'), tone: "ok", bookable: false },
+  [6]: { label: t('status.suspended'), tone: "warn", bookable: false },
 };
 export function statusMeta(status: number): StatusMeta {
   return (
-    STATUS_MAP[status] ?? { label: "未知状态", tone: "muted", bookable: false }
+    STATUS_MAP[status] ?? { label: t('status.unknown'), tone: "muted", bookable: false }
   );
 }
 
@@ -202,7 +218,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     data = {};
   }
   if (!res.ok) {
-    throw new Error((data.detail as string) || "璇锋眰澶辫触 " + res.status);
+    throw new Error((typeof data.detail === "string" && data.detail) || t("requestFailed") + " " + res.status);
   }
   return data as T;
 }
@@ -256,6 +272,12 @@ export interface TaskCreatePayload {
 }
 
 export const api = {
+  chat: (messages: ChatMessage[], signal?: AbortSignal) =>
+    request<{ info: { content: string; model: string; resources?: ChatResource[] } }>("/api/ai/chat", {
+      method: "POST",
+      body: JSON.stringify({ messages }),
+      signal,
+    }),
   login: (mobile: string, pwd: string, orgid?: string) =>
     request<LoginResponse>("/api/login", {
       method: "POST",
@@ -309,3 +331,4 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 };
+

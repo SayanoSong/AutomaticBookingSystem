@@ -16,6 +16,10 @@ class BookRequest(BaseModel):
     price: Optional[str] = None
     ammount: Optional[float] = Field(None, gt=0)
     original_price: Optional[str] = None
+class CancelBookingRequest(BaseModel):
+    appointid: str = Field(..., pattern=r"^[0-9]+$")
+    remarks: str = Field("", max_length=1000)
+    branchid: Optional[str] = None
 class TaskCreate(BaseModel):
     scheduleid: str
     cardid: str

@@ -10,12 +10,23 @@ from pydantic import BaseModel
 import httpx
 
 from ..config import ResolvedOrg, settings
+from ..locales.loader import t
+from ..agents.tracing import trace_method
+from ..storage.branch_cache import branch_cache
 
 logger = logging.getLogger(__name__)
 
 
 class FityunError(Exception):
     """Raised for application-level or transport-level API failures."""
+
+
+class BookingConflict(FityunError):
+    """Pre-check warning requiring explicit approval before submission."""
+
+
+class FityunRejected(FityunError):
+    """The provider explicitly rejected the request in a valid response."""
 
 
 class FityunSession(BaseModel):
@@ -143,16 +154,16 @@ class FityunClient:
     @staticmethod
     def _validate(response):
         if response.status_code >= 400:
-            raise FityunError("第三方接口返回 HTTP " + str(response.status_code))
+            raise FityunError(t("upstream_http", status=response.status_code))
         try:
             payload = response.json()
         except Exception as exc:
-            raise FityunError("第三方接口返回的不是合法 JSON") from exc
+            raise FityunError(t("upstream_json")) from exc
         if payload.get("status") != 0:
             msg = payload.get("msg") or payload.get("info") or "閻犲洭鏀遍惇鐗堝緞鏉堫偉袝"
             if isinstance(msg, (dict, list)):
                 msg = "閻犲洭鏀遍惇鐗堝緞鏉堫偉袝"
-            raise FityunError(str(msg))
+            raise FityunRejected(str(msg))
         return payload
 
     def _request(self, method, path, *, params=None, data=None, headers=None):
@@ -198,7 +209,7 @@ class FityunClient:
         )
         info = payload.get("info") or {}
         if not info.get("test_token") or not info.get("test_sign"):
-            raise FityunError("登录响应缺少 test_token 或 test_sign")
+            raise FityunError(t("login_missing_tokens"))
         self.session = FityunSession(
             test_token=info["test_token"],
             test_sign=info["test_sign"],
@@ -214,7 +225,14 @@ class FityunClient:
             logger.info("resolved upstream org=%s", self.org.orgid)
         return self.session
 
+    @trace_method
     def orglist(self, orgid=None):
+        oid = str(orgid or (self.session.orgid if self.session else settings.default_orgid))
+        self._use_org(oid)
+        key = self.org.model_dump_json()
+        return branch_cache.get(key, lambda: self._load_orglist(oid))
+
+    def _load_orglist(self, orgid=None):
         """List all branches for an org. Works without login (public headers).
 
         Legacy hosts answer ``info = {orgname, org_info: [...]}``; v3 hosts answer
@@ -253,6 +271,7 @@ class FityunClient:
             orgname = self.org.name
         return {"orgname": orgname, "branches": branches}
 
+    @trace_method
     def getmonth(self, startdate, schedule_type=1, branchid=None):
         if self.org.is_v3:
             payload = self._request(
@@ -288,6 +307,7 @@ class FityunClient:
         )
         return payload["info"]
 
+    @trace_method
     def dailyschedules(
         self,
         date,
@@ -315,17 +335,29 @@ class FityunClient:
         info = payload.get("info", [])
         if isinstance(info, dict):
             info = info.get("list", [])
-        return info if isinstance(info, list) else []
+        if not isinstance(info, list):
+            return []
+        return [
+            {**course, "schedule_status_text": t("course_suspended")}
+            if isinstance(course, dict) and str(course.get("schedule_status")) == "6"
+            else course
+            for course in info
+        ]
 
+    @trace_method
     def scheduleappointinfo(self, scheduleid, branchid=None):
+        params = {"scheduleid": scheduleid}
+        if self.org.is_v3:
+            params.update(type=1, schedule_status=1)
         payload = self._request(
             "GET",
             "/tuancourse/scheduleappointinfo",
-            params={"scheduleid": scheduleid},
+            params=params,
             headers=self._auth_headers("application/json", branchid),
         )
         return payload["info"]
 
+    @trace_method
     def getcardstatus(self, cardid, branchid=None):
         payload = self._request(
             "GET",
@@ -335,6 +367,74 @@ class FityunClient:
         )
         return payload["info"]
 
+    @trace_method
+    def mycourseslogs(self, branchid=None, *, status=1):
+        """Normalize legacy 164_Full.txt and paginated v3 1429_Full.txt."""
+        if type(status) is not int or status not in (1, 0, -1):
+            raise ValueError(t("agent.booking_status_invalid"))
+        paginated = self.org.is_v3
+        page_size = 6 if paginated else 1000
+        records = []
+        seen = set()
+        for page in range(1, 101):
+            payload = self._request(
+                "GET", "/uc/mycourseslogs",
+                params={"status": status, "is_page": int(paginated), "page": page, "pagesize": page_size},
+                headers=self._auth_headers("application/json", branchid),
+            )
+            info = payload.get("info")
+            if not isinstance(info, list) or not all(isinstance(row, dict) for row in info):
+                raise FityunError(t("agent.booking_list_invalid"))
+            if paginated:
+                # A repeated page can indicate that the upstream ignored `page`.
+                fingerprint = json.dumps(info, sort_keys=True, ensure_ascii=True)
+                if info and fingerprint in seen:
+                    raise FityunError(t("agent.booking_pagination_failed"))
+                seen.add(fingerprint)
+            records.extend(info)
+            if not paginated or len(info) < page_size:
+                return records
+        # Do not mistake an incomplete directory for absence of a booking.
+        raise FityunError(t("agent.booking_pagination_failed"))
+
+    @trace_method
+    def cancel_booking(self, appointid, remarks="", branchid=None):
+        """Check record ownership before sending the captured cancellation body."""
+        if self.session is None:
+            raise FityunError(t("not_logged_in"))
+        appointid = str(appointid).strip()
+        if not appointid.isdigit():
+            raise FityunError(t("agent.cancel_not_found"))
+        bid = str(self.session.branchid if branchid in (None, "") else branchid)
+        for status in (1, 0, -1):
+            for record in self.mycourseslogs(branchid=bid, status=status):
+                if (str(record.get("id")) == appointid
+                        and str(record.get("orgid")) == str(self.session.orgid)
+                        and str(record.get("userid")) == str(self.session.userid)
+                        and str(record.get("branchid")) == bid
+                        and record.get("appoint_type") == "appoint"
+                        and str(record.get("schedule_type")) == "1"
+                        and str(record.get("appoint_status")) == str(status)):
+                    if status == -1:
+                        return {"status": "cancelled", "appointid": appointid,
+                                "submitted": False, "message": t("agent.already_cancelled")}
+                    payload = self._cancel_appoint(appointid, remarks, bid)
+                    return {"status": "cancelled", "appointid": appointid,
+                            "submitted": True, "message": payload.get("info") or t("agent.cancel_success")}
+        raise FityunError(t("agent.cancel_not_found"))
+
+    @trace_method
+    def _cancel_appoint(self, appointid, remarks, branchid):
+        """450_Full.txt (legacy), 1484_Full.txt (v3); no automatic retry."""
+        body = {"appointid": appointid, "remarks": remarks}
+        if self.org.is_v3:
+            body.update({"ischeck": 0, "userid": self.session.userid})
+        return self._request(
+            "POST", "/tuancourse/cancleappoint", data=body,
+            headers=self._auth_headers("application/x-www-form-urlencoded", branchid),
+        )
+
+    @trace_method
     def appointcheck(
         self, scheduleid, cardid, ptypeid=1, time_="", projectid="", branchid=None
     ):
@@ -352,6 +452,7 @@ class FityunClient:
         )
         return payload["info"]
 
+    @trace_method
     def appoint(
         self,
         scheduleid,
@@ -412,6 +513,7 @@ class FityunClient:
         )
         return payload
 
+    @trace_method
     def appointsuccess(self, appointid, branchid=None):
         """Query the outcome of a booking that answered synchronously (v3 hosts).
 
@@ -428,6 +530,7 @@ class FityunClient:
         )
         return payload.get("info")
 
+    @trace_method
     def getinfobyguid(self, guid, branchid=None):
         payload = self._request(
             "GET",
@@ -486,6 +589,7 @@ class FityunClient:
             merged["info"] = info.strip()
         return merged
 
+    @trace_method
     def book(
         self,
         scheduleid,
@@ -501,6 +605,7 @@ class FityunClient:
         ammount=None,
         original_price=None,
         confirm=True,
+        allow_conflict=False,
     ):
         """Pre-check, submit the booking, then resolve the reply (sync or async).
 
@@ -509,7 +614,7 @@ class FityunClient:
         fall back to it on v3 hosts and to ``0.00`` on legacy hosts.
         """
         if self.session is None:
-            raise FityunError("预约失败")
+            raise FityunError(t("booking_failed"))
 
         deduct = date_num if ammount is None else ammount
         if price in (None, ""):
@@ -519,7 +624,14 @@ class FityunClient:
             scheduleid=scheduleid, cardid=cardid, ptypeid=ptypeid, branchid=branchid
         )
         if isinstance(check, dict) and check.get("status") not in (0, None):
-                raise FityunError(str(check.get("info") or "预约预检未通过"))
+            message = str(check.get("info") or t("booking_check_failed"))
+            is_conflict = check.get("status") == 1 and (
+                "相同时间" in message or "冲突" in message
+            )
+            if is_conflict and not allow_conflict:
+                raise BookingConflict(message)
+            if not is_conflict:
+                raise FityunRejected(message)
 
         payload = self.appoint(
             scheduleid=scheduleid,
@@ -540,14 +652,14 @@ class FityunClient:
         if not guid:
             done = self._sync_result(payload, date_num)
             if done is None:
-                raise FityunError("预约请求未返回 guid")
+                raise FityunError(t("booking_missing_guid"))
             if not confirm:
                 return done
             try:
                 status = self.appointsuccess(done["appointid"], branchid=branchid)
             except FityunError as exc:
                 logger.warning("预约结果查询失败，预约本身可能已经成功: %s", exc)
-                done["info"] = "预约成功"
+                done["info"] = t("booking_success")
                 return done
             return self._merge_status(status, done)
 
@@ -561,13 +673,14 @@ class FityunClient:
                 if info.get("appointid"):
                     return info
                 if status not in (0, None):
-                    raise FityunError(str(info.get("info") or "预约失败"))
+                    raise FityunError(str(info.get("info") or t("booking_failed")))
             if time.time() >= deadline:
                 break
             time.sleep(poll_interval_s)
 
         if isinstance(last, dict) and last.get("info"):
             raise FityunError(str(last.get("info")))
-        raise FityunError("预约处理超时，请稍后确认结果")
+        raise FityunError(t("booking_timeout"))
+
 
 

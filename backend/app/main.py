@@ -22,6 +22,8 @@ from .routers.courses import router as courses_router
 from .routers.auth import router as auth_router
 from .routers.booking import router as booking_router
 from .locales.loader import t
+from .routers.ai import router as ai_router
+from .storage.redis_cache import redis_client
 
 
 @asynccontextmanager
@@ -31,12 +33,14 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         scheduler.stop()
+        redis_client.close()
 
 
 app = FastAPI(title="AutomaticBookingSystem API", version="0.1.0", lifespan=lifespan)
 app.include_router(courses_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
+app.include_router(ai_router, prefix="/api")
 
 app.add_middleware(
     CORSMiddleware,

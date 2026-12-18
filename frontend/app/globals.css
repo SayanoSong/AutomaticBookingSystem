@@ -9,3 +9,7 @@ html, body { padding: 0; margin: 0; background: #f5f6f8; }
 .detail-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .login-card { max-width: 420px; margin: 8vh auto 0; }
 .muted { color: #6b7280; font-size: 12px; }
+.ai-messages { max-height: 420px; overflow-y: auto; margin-bottom: 16px; }
+.ai-message { padding: 12px; margin-bottom: 12px; border-radius: 8px; background: #f5f6f8; }
+.ai-message-user { background: #e6f4ff; }
+.ai-message-content { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
